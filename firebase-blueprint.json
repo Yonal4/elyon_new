@@ -1,0 +1,265 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized studio administrator record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "User": {
+      "title": "User",
+      "description": "Customer profile and saved shipping addresses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "addresses": { "type": "array" },
+        "marketingOptIn": { "type": "boolean" },
+        "ordersCount": { "type": "integer" },
+        "totalSpent": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["customer", "admin"] }
+      },
+      "required": ["id", "email", "firstName", "lastName", "addresses", "marketingOptIn", "ordersCount", "totalSpent", "createdAt", "role"]
+    },
+    "UserCart": {
+      "title": "UserCart",
+      "description": "Persisted shopping bag state for an authenticated customer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "items": { "type": "array" },
+        "discountCode": { "type": "string", "maxLength": 24 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": ["id", "userId", "items", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Luxury garment or object in the ELYON VOSS catalogue.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "details": { "type": "array" },
+        "materials": { "type": "string", "maxLength": 1000 },
+        "care": { "type": "string", "maxLength": 1000 },
+        "price": { "type": "object" },
+        "compareAtPrice": { "type": "object" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "collectionIds": { "type": "array" },
+        "images": { "type": "array" },
+        "variants": { "type": "array" },
+        "tags": { "type": "array" },
+        "status": { "type": "string", "enum": ["draft", "active", "archived"] },
+        "limitedEdition": { "type": "boolean" },
+        "editionSize": { "type": "integer" },
+        "isNew": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": ["id", "slug", "name", "subtitle", "description", "details", "materials", "care", "price", "category", "collectionIds", "images", "variants", "tags", "status", "limitedEdition", "isNew", "createdAt", "updatedAt"]
+    },
+    "Collection": {
+      "title": "Collection",
+      "description": "Seasonal or permanent editorial collection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "season": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "heroImage": { "type": "object" },
+        "mobileHeroImage": { "type": "object" },
+        "productCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "featured": { "type": "boolean" }
+      },
+      "required": ["id", "slug", "name", "season", "description", "heroImage", "productCount", "status", "featured"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order record created at checkout.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "number": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "status": { "type": "string", "enum": ["pending", "paid", "processing", "shipped", "delivered", "cancelled", "refunded"] },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "authorized", "paid", "failed", "refunded"] },
+        "lines": { "type": "array" },
+        "shippingAddress": { "type": "object" },
+        "billingAddress": { "type": "object" },
+        "shippingMethod": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "subtotal": { "type": "object" },
+        "discount": { "type": "object" },
+        "shipping": { "type": "object" },
+        "tax": { "type": "object" },
+        "total": { "type": "object" },
+        "trackingNumber": { "type": "string", "maxLength": 120 },
+        "placedAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": ["id", "number", "customerId", "email", "status", "paymentStatus", "lines", "shippingAddress", "billingAddress", "shippingMethod", "subtotal", "discount", "shipping", "tax", "total", "placedAt"]
+    },
+    "InventoryAudit": {
+      "title": "InventoryAudit",
+      "description": "Audit trail for variant stock adjustments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "variantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "previousStock": { "type": "integer" },
+        "newStock": { "type": "integer" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": ["id", "variantId", "productId", "sku", "previousStock", "newStock", "actorUid", "createdAt"]
+    },
+    "Discount": {
+      "title": "Discount",
+      "description": "Promotional discount code configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[A-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["percentage", "fixed", "free_shipping"] },
+        "value": { "type": "integer" },
+        "minSubtotal": { "type": "object" },
+        "usageLimit": { "type": "integer" },
+        "usageCount": { "type": "integer" },
+        "startsAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "endsAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "code", "type", "value", "usageCount", "startsAt", "active"]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Global storefront configuration.",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "supportEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "currency": { "type": "string", "enum": ["USD"] },
+        "freeShippingThreshold": { "type": "object" },
+        "taxRate": { "type": "number" },
+        "lowStockThreshold": { "type": "integer" },
+        "maintenanceMode": { "type": "boolean" }
+      },
+      "required": ["storeName", "supportEmail", "currency", "freeShippingThreshold", "taxRate", "lowStockThreshold", "maintenanceMode"]
+    },
+    "SiteContent": {
+      "title": "SiteContent",
+      "description": "CMS draft or published storefront content configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["draft", "published"] },
+        "version": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "publishedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "announcement": { "type": "object" },
+        "heroes": { "type": "array" },
+        "homeSections": { "type": "array" },
+        "about": { "type": "object" },
+        "footer": { "type": "object" }
+      },
+      "required": ["id", "version", "updatedAt", "announcement", "heroes", "homeSections", "about", "footer"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Uploaded media library record for storefront and catalog imagery.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "url": { "type": "string", "minLength": 1, "maxLength": 8192 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "contentType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "image/gif"] },
+        "sizeBytes": { "type": "integer" },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "variant": { "type": "string", "enum": ["desktop", "mobile", "general"] },
+        "storageProvider": { "type": "string", "enum": ["cloudflare_r2", "firebase_storage", "server_media"] },
+        "storagePath": { "type": "string", "maxLength": 500 },
+        "storageKey": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 40 }
+      },
+      "required": ["id", "url", "name", "contentType", "sizeBytes", "variant", "storageProvider", "createdAt"]
+    },
+    "TestConnection": {
+      "title": "TestConnection",
+      "description": "Startup Firestore connectivity probe document.",
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" }
+      }
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Studio administrator lookup records."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Customer profiles and saved addresses (owner or admin only)."
+    },
+    "/users/{userId}/cart/{cartId}": {
+      "schema": { "$ref": "#/entities/UserCart" },
+      "description": "Authenticated customer active shopping bag."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catalogue products and variant inventory."
+    },
+    "/collections/{collectionId}": {
+      "schema": { "$ref": "#/entities/Collection" },
+      "description": "Editorial collections."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders."
+    },
+    "/inventoryAudits/{auditId}": {
+      "schema": { "$ref": "#/entities/InventoryAudit" },
+      "description": "Admin inventory adjustment audit log."
+    },
+    "/discounts/{discountId}": {
+      "schema": { "$ref": "#/entities/Discount" },
+      "description": "Promotional discount codes keyed by uppercase code."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Storefront configuration."
+    },
+    "/cms/{cmsId}": {
+      "schema": { "$ref": "#/entities/SiteContent" },
+      "description": "Storefront CMS draft and published documents."
+    },
+    "/mediaAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Admin media library metadata."
+    },
+    "/test/{testId}": {
+      "schema": { "$ref": "#/entities/TestConnection" },
+      "description": "Startup connectivity test document."
+    }
+  }
+}
