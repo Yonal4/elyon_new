@@ -63,6 +63,12 @@ export const env = {
     bucketName: (process.env.R2_BUCKET_NAME || '').trim(),
     publicBaseUrl: sanitizePublicBaseUrl(process.env.R2_PUBLIC_BASE_URL || ''),
   },
+  d1: {
+    accountId: (process.env.CLOUDFLARE_ACCOUNT_ID || process.env.R2_ACCOUNT_ID || '').trim(),
+    databaseId: (process.env.CLOUDFLARE_D1_DATABASE_ID || process.env.D1_DATABASE_ID || '').trim(),
+    apiToken: (process.env.CLOUDFLARE_API_TOKEN || '').trim(),
+    localPath: (process.env.D1_LOCAL_PATH || '').trim(),
+  },
   payment: {
     provider: (process.env.PAYMENT_PROVIDER || 'none').toLowerCase(),
     sandbox: process.env.PAYMENT_SANDBOX !== 'false',

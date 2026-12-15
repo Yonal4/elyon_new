@@ -10,7 +10,7 @@ import { CustomHmacAdapter } from '../server/payments/adapters/customHmac';
 import { PayHereAdapter } from '../server/payments/adapters/payhere';
 import { StripeAdapter } from '../server/payments/adapters/stripe';
 import { paymentStore } from '../server/payments/store';
-import { collectReferencesFromDocs } from '../server/services/firestoreRest';
+import { collectReferencesFromDocs } from '../server/db/repositories/cmsRepo';
 import {
   ImageValidationError,
   MAX_IMAGE_UPLOAD_BYTES,
@@ -49,12 +49,18 @@ after(async () => {
 });
 
 describe('ELYON VOSS Backend API & Security', () => {
-  it('returns health status, mediaStorage state, and security headers without X-Frame-Options', async () => {
+  it('returns health status, database driver, mediaStorage state, and security headers without X-Frame-Options', async () => {
     const res = await fetch(`${baseUrl}/api/v1/health`);
     assert.equal(res.status, 200);
-    const body = (await res.json()) as { ok: boolean; mode: string; mediaStorage: string };
+    const body = (await res.json()) as {
+      ok: boolean;
+      mode: string;
+      database: string;
+      mediaStorage: string;
+    };
     assert.equal(body.ok, true);
-    assert.equal(body.mode, 'firebase-starter-tier');
+    assert.equal(body.mode, 'cloudflare-d1-hybrid');
+    assert.ok(body.database === 'local_sqlite' || body.database === 'cloudflare_d1');
     assert.ok(body.mediaStorage === 'unconfigured' || body.mediaStorage === 'cloudflare_r2');
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('x-frame-options'), null);
@@ -539,7 +545,7 @@ describe('Payment Provider Adapters & Webhook Verification', () => {
     const adapter = new CustomHmacAdapter();
     assert.equal(adapter.isConfigured(), false);
 
-    paymentStore.applyWebhookEvent({
+    await paymentStore.applyWebhookEvent({
       eventId: 'evt-dup-1',
       orderId: 'o-dup-1',
       provider: 'custom_hmac',
@@ -548,7 +554,7 @@ describe('Payment Provider Adapters & Webhook Verification', () => {
       transactionId: 'tx-1',
       amountMinor: 10000,
     });
-    assert.equal(paymentStore.hasProcessedWebhook('evt-dup-1'), true);
-    assert.equal(paymentStore.get('o-dup-1')?.paymentStatus, 'paid');
+    assert.equal(await paymentStore.hasProcessedWebhook('evt-dup-1'), true);
+    assert.equal((await paymentStore.get('o-dup-1'))?.paymentStatus, 'paid');
   });
 });

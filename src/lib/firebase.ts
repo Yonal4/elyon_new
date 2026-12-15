@@ -18,7 +18,9 @@ async function testConnection() {
   }
 }
 
-void testConnection();
+if (import.meta.env.VITE_DATA_SOURCE === 'firebase') {
+  void testConnection();
+}
 
 export enum OperationType {
   CREATE = 'create',

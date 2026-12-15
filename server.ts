@@ -3,7 +3,9 @@ import express from 'express';
 import { env } from './server/config/env';
 import { apiLimiter, corsMiddleware, sanitizeRequest, securityHeaders } from './server/middleware/security';
 import { authRouter } from './server/routes/auth';
+import { catalogRouter } from './server/routes/catalog';
 import { cmsRouter } from './server/routes/cms';
+import { commerceRouter } from './server/routes/commerce';
 import { createLegacyMediaRouter, mediaRouter } from './server/routes/media';
 import { paymentsRouter } from './server/routes/payments';
 import { publicRouter } from './server/routes/public';
@@ -40,6 +42,8 @@ export async function createApp() {
   app.use(sanitizeRequest);
 
   app.use('/api/v1/auth', authRouter);
+  app.use('/api/v1', catalogRouter);
+  app.use('/api/v1', commerceRouter);
   app.use('/api/v1', cmsRouter);
   app.use('/api/v1', mediaRouter);
   app.use('/api/v1', paymentsRouter);

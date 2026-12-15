@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { services, isMockMode } from '@/services';
-import { seedInitialStoreCatalog } from '@/services/firebase';
+import { services, isMockMode, seedInitialStoreCatalog } from '@/services';
 import { useAsync } from '@/hooks/useAsync';
 import { useToast } from '@/context/ToastContext';
 import { ErrorState, Field, Spinner, StatusPill, TextArea, TextInput } from '@/components/ui/Common';

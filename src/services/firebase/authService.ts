@@ -275,6 +275,10 @@ export const firebaseAuthService: AuthService = {
     }
   },
 
+  async loginWithGoogle(): Promise<AuthSession> {
+    return signInWithGooglePopup();
+  },
+
   async register(req: RegisterRequest): Promise<AuthSession> {
     if (req.password.length < 10) {
       throw new ApiError(422, {

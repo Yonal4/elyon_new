@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint firestore.rules && tsc -b --noEmit",
-    "test": "tsx --test tests/backend.test.ts tests/pricing.test.ts tests/cms.test.ts"
+    "migrate:d1": "tsx scripts/migrate-firestore-to-d1.ts",
+    "test": "tsx --test tests/backend.test.ts tests/d1.test.ts tests/pricing.test.ts tests/cms.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",

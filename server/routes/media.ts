@@ -4,14 +4,10 @@ import path from 'node:path';
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env';
+import { catalogRepo } from '../db/repositories/catalogRepo';
+import { cmsRepo } from '../db/repositories/cmsRepo';
 import { requireAdmin, requireAuth } from '../middleware/auth';
 import { strictLimiter } from '../middleware/security';
-import {
-  fetchAllMediaReferences,
-  getFirestoreDocWithToken,
-  listFirestoreCollectionWithToken,
-  patchFirestoreDocWithToken,
-} from '../services/firestoreRest';
 import {
   ImageValidationError,
   MAX_IMAGE_UPLOAD_BYTES,
@@ -25,7 +21,7 @@ import {
   r2Storage,
   sanitizeFolder,
 } from '../services/r2Storage';
-import type { MediaAsset } from '../../src/types/models';
+import type { MediaAsset, SiteContent } from '../../src/types/models';
 
 export const MEDIA_INDEX_KEY = 'cms-data/media-index.json';
 export const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
@@ -136,11 +132,8 @@ function resolveCandidateStorageKey(input: {
   return null;
 }
 
-async function findReferencesForMedia(
-  idToken: string,
-  candidates: { key?: string | null; url?: string | null },
-) {
-  const { refsByUrl } = await fetchAllMediaReferences(idToken);
+async function findReferencesForMedia(candidates: { key?: string | null; url?: string | null }) {
+  const { refsByUrl } = await cmsRepo.fetchAllMediaReferences();
   const hits: { source: string; id: string; label: string }[] = [];
 
   const targetUrls = new Set<string>();
@@ -164,12 +157,14 @@ export const mediaRouter = Router();
 mediaRouter.get('/admin/media', requireAuth, requireAdmin, async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!r2Storage.isConfigured()) {
-    res.json([]);
+    const d1Assets = await cmsRepo.listMediaAssets().catch(() => []);
+    res.json(d1Assets);
     return;
   }
 
   try {
-    const [indexed, objects] = await Promise.all([
+    const [d1Assets, indexed, objects] = await Promise.all([
+      cmsRepo.listMediaAssets().catch(() => []),
       readMediaIndex(),
       r2Storage.listObjects('', 500),
     ]);
@@ -178,7 +173,7 @@ mediaRouter.get('/admin/media', requireAuth, requireAdmin, async (_req, res) => 
     const byKey = new Map<string, MediaAsset>();
     const results: MediaAsset[] = [];
 
-    for (const item of indexed) {
+    for (const item of [...d1Assets, ...indexed]) {
       const k = item.storageKey || item.storagePath;
       if (k) {
         if (!objectsByKey.has(k)) continue;
@@ -261,11 +256,12 @@ mediaRouter.post(
       let removedOldKey: string | null = null;
       if (replaceKeyRaw) {
         const oldKey = replaceKeyRaw.trim().replace(/^\/+/, '');
-        if (isValidObjectKey(oldKey) && oldKey !== stored.key && req.authToken) {
+        if (isValidObjectKey(oldKey) && oldKey !== stored.key) {
           try {
-            const refs = await findReferencesForMedia(req.authToken, { key: oldKey });
+            const refs = await findReferencesForMedia({ key: oldKey });
             if (refs.length === 0) {
               await r2Storage.deleteObject(oldKey);
+              await cmsRepo.deleteMediaAsset(oldKey).catch(() => undefined);
               replacedOldKey = true;
               removedOldKey = oldKey;
             }
@@ -303,6 +299,8 @@ mediaRouter.post(
         createdAt: new Date().toISOString(),
       };
 
+      await cmsRepo.upsertMediaAsset(asset).catch(() => undefined);
+
       try {
         const currentIndex = await readMediaIndex();
         const filtered = removedOldKey
@@ -310,7 +308,7 @@ mediaRouter.post(
           : currentIndex;
         await writeMediaIndex([asset, ...filtered]);
       } catch {
-        /* Index write is best-effort; GET /admin/media also reconciles directly from R2 objects */
+        /* Index write is best-effort; GET /admin/media reconciles D1 and R2 objects */
       }
 
       res.status(201).json({
@@ -363,9 +361,9 @@ async function handleDeleteMedia(req: Request, res: Response) {
     return;
   }
 
-  if (!isRollback && req.authToken) {
+  if (!isRollback) {
     try {
-      const references = await findReferencesForMedia(req.authToken, {
+      const references = await findReferencesForMedia({
         key,
         url: bodyUrl || (key.includes('/') ? null : `/media/${key}`),
       });
@@ -386,7 +384,6 @@ async function handleDeleteMedia(req: Request, res: Response) {
     }
   }
 
-  // Legacy single-filename asset on local disk (if present and unreferenced)
   if (!key.includes('/')) {
     const legacyPath = resolveLegacyPath(key);
     if (!legacyPath) {
@@ -402,6 +399,7 @@ async function handleDeleteMedia(req: Request, res: Response) {
         return;
       }
     }
+    await cmsRepo.deleteMediaAsset(key, bodyUrl || undefined).catch(() => undefined);
     res.status(204).end();
     return;
   }
@@ -416,6 +414,7 @@ async function handleDeleteMedia(req: Request, res: Response) {
 
   try {
     await r2Storage.deleteObject(key);
+    await cmsRepo.deleteMediaAsset(key, bodyUrl || undefined).catch(() => undefined);
     try {
       const currentIndex = await readMediaIndex();
       const nextIndex = currentIndex.filter((x) => x.storageKey !== key && x.storagePath !== key && (!bodyUrl || x.url !== bodyUrl));
@@ -465,7 +464,7 @@ mediaRouter.post('/admin/media/cleanup', strictLimiter, requireAuth, requireAdmi
   try {
     const [objects, refData] = await Promise.all([
       r2Storage.listObjects('', 500),
-      fetchAllMediaReferences(req.authToken!),
+      cmsRepo.fetchAllMediaReferences(),
     ]);
 
     const cutoffMs = Date.now() - parsed.data.minAgeMinutes * 60_000;
@@ -486,6 +485,7 @@ mediaRouter.post('/admin/media/cleanup', strictLimiter, requireAuth, requireAdmi
       orphaned.push(obj.key);
       if (!parsed.data.dryRun) {
         await r2Storage.deleteObject(obj.key);
+        await cmsRepo.deleteMediaAsset(obj.key, obj.url).catch(() => undefined);
         deleted.push(obj.key);
       }
     }
@@ -519,6 +519,7 @@ mediaRouter.post('/admin/media/cleanup', strictLimiter, requireAuth, requireAdmi
 
 const migrateSchema = z.object({
   dryRun: z.boolean().default(true),
+  updateDatabase: z.boolean().optional(),
   updateFirestore: z.boolean().default(false),
   force: z.boolean().default(false),
 });
@@ -586,15 +587,14 @@ mediaRouter.post('/admin/media/migrate-legacy', strictLimiter, requireAuth, requ
   }
 
   let updatedDocs = 0;
-  if (!parsed.data.dryRun && parsed.data.updateFirestore && Object.keys(mappings).length > 0 && req.authToken) {
+  const shouldUpdateDb = parsed.data.updateDatabase ?? parsed.data.updateFirestore;
+  if (!parsed.data.dryRun && shouldUpdateDb && Object.keys(mappings).length > 0) {
     const rewriteUrl = (u?: string) => (u && mappings[u] ? mappings[u] : u);
-    const token = req.authToken;
 
-    const products = await listFirestoreCollectionWithToken<{ images?: { url: string; alt: string }[] }>('products', token);
+    const products = await catalogRepo.listAllProductsRaw();
     for (const p of products) {
-      const imgs = p.data.images ?? [];
       let changed = false;
-      const nextImgs = imgs.map((img) => {
+      const nextImgs = p.images.map((img) => {
         const nextUrl = rewriteUrl(img.url);
         if (nextUrl && nextUrl !== img.url) {
           changed = true;
@@ -603,66 +603,52 @@ mediaRouter.post('/admin/media/migrate-legacy', strictLimiter, requireAuth, requ
         return img;
       });
       if (changed) {
-        await patchFirestoreDocWithToken(`products/${p.id}`, { images: nextImgs }, token);
+        await catalogRepo.updateProduct(p.id, { images: nextImgs });
         updatedDocs++;
       }
     }
 
-    const collections = await listFirestoreCollectionWithToken<{
-      heroImage?: { url: string; alt: string };
-      mobileHeroImage?: { url: string; alt: string };
-    }>('collections', token);
+    const collections = await catalogRepo.listCollections(true);
     for (const c of collections) {
-      const patch: Record<string, unknown> = {};
-      if (c.data.heroImage?.url && mappings[c.data.heroImage.url]) {
-        patch.heroImage = { ...c.data.heroImage, url: mappings[c.data.heroImage.url] };
+      const patch: Partial<typeof c> = {};
+      if (c.heroImage?.url && mappings[c.heroImage.url]) {
+        patch.heroImage = { ...c.heroImage, url: mappings[c.heroImage.url] };
       }
-      if (c.data.mobileHeroImage?.url && mappings[c.data.mobileHeroImage.url]) {
-        patch.mobileHeroImage = { ...c.data.mobileHeroImage, url: mappings[c.data.mobileHeroImage.url] };
+      if (c.mobileHeroImage?.url && mappings[c.mobileHeroImage.url]) {
+        patch.mobileHeroImage = { ...c.mobileHeroImage, url: mappings[c.mobileHeroImage.url] };
       }
       if (Object.keys(patch).length > 0) {
-        await patchFirestoreDocWithToken(`collections/${c.id}`, patch, token);
+        await catalogRepo.updateCollection(c.id, patch);
         updatedDocs++;
       }
     }
 
-    for (const cmsPath of ['cms/draft', 'cms/published']) {
-      const cmsDoc = await getFirestoreDocWithToken<Record<string, unknown>>(cmsPath, token);
+    for (const cmsKey of ['draft', 'published'] as const) {
+      const cmsDoc = await cmsRepo.getDocument(cmsKey);
       if (!cmsDoc) continue;
       let changed = false;
-      const rewriteResp = (img: unknown) => {
-        if (!img || typeof img !== 'object') return img;
-        const o = img as { desktopUrl?: string; mobileUrl?: string; alt?: string };
-        const nd = rewriteUrl(o.desktopUrl);
-        const nm = rewriteUrl(o.mobileUrl);
-        if (nd !== o.desktopUrl || nm !== o.mobileUrl) {
+      const rewriteResp = <T extends { desktopUrl: string; mobileUrl?: string; alt: string }>(img: T): T => {
+        const nd = rewriteUrl(img.desktopUrl) ?? img.desktopUrl;
+        const nm = img.mobileUrl ? rewriteUrl(img.mobileUrl) : img.mobileUrl;
+        if (nd !== img.desktopUrl || nm !== img.mobileUrl) {
           changed = true;
-          return { ...o, ...(nd !== undefined ? { desktopUrl: nd } : {}), ...(nm !== undefined ? { mobileUrl: nm } : {}) };
+          return { ...img, desktopUrl: nd, ...(nm !== undefined ? { mobileUrl: nm } : {}) };
         }
-        return o;
+        return img;
       };
-      const heroes = Array.isArray(cmsDoc.heroes)
-        ? cmsDoc.heroes.map((h) => (h && typeof h === 'object' ? { ...(h as object), image: rewriteResp((h as { image?: unknown }).image) } : h))
-        : cmsDoc.heroes;
-      const homeSections = Array.isArray(cmsDoc.homeSections)
-        ? cmsDoc.homeSections.map((s) =>
-            s && typeof s === 'object' && (s as { image?: unknown }).image
-              ? { ...(s as object), image: rewriteResp((s as { image?: unknown }).image) }
-              : s,
-          )
-        : cmsDoc.homeSections;
-      let about = cmsDoc.about;
-      if (about && typeof about === 'object') {
-        const a = about as { heroImage?: unknown; craftImage?: unknown; editionImage?: unknown };
-        about = {
-          ...a,
-          heroImage: rewriteResp(a.heroImage),
-          craftImage: rewriteResp(a.craftImage),
-          editionImage: rewriteResp(a.editionImage),
-        };
-      }
+      const nextDoc: SiteContent = {
+        ...cmsDoc,
+        heroes: cmsDoc.heroes.map((h) => ({ ...h, image: rewriteResp(h.image) })),
+        homeSections: cmsDoc.homeSections.map((s) => (s.image ? { ...s, image: rewriteResp(s.image) } : s)),
+        about: {
+          ...cmsDoc.about,
+          heroImage: rewriteResp(cmsDoc.about.heroImage),
+          craftImage: rewriteResp(cmsDoc.about.craftImage),
+          editionImage: rewriteResp(cmsDoc.about.editionImage),
+        },
+      };
       if (changed) {
-        await patchFirestoreDocWithToken(cmsPath, { heroes, homeSections, about }, token);
+        await cmsRepo.saveDocument(nextDoc);
         updatedDocs++;
       }
     }

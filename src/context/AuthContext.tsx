@@ -2,7 +2,6 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { services, isMockMode } from '@/services';
-import { signInWithGooglePopup } from '@/services/firebase/authService';
 import type { Customer, LoginRequest, RegisterRequest } from '@/types/models';
 
 interface AuthCtx {
@@ -76,7 +75,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loginWithGoogle = useCallback(async () => {
     interactiveAuthRef.current = true;
     try {
-      const s = await signInWithGooglePopup();
+      if (!services.auth.loginWithGoogle) {
+        throw new Error('Google sign-in is not available in the active mode.');
+      }
+      const s = await services.auth.loginWithGoogle();
       setUser(s.user);
       return s.user;
     } finally {

@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { env } from '../config/env';
-import { getFirestoreDocWithToken } from '../services/firestoreRest';
+import { usersRepo } from '../db/repositories/usersRepo';
 
 export interface VerifiedUser {
   uid: string;
@@ -11,7 +11,7 @@ export interface VerifiedUser {
   emailVerified: boolean;
   role: 'customer' | 'admin';
   inEnvAllowlist: boolean;
-  inFirestoreAdmins: boolean;
+  inD1Admins: boolean;
 }
 
 declare global {
@@ -36,8 +36,8 @@ function getFirebaseAdminAuth() {
   return getAuth(app);
 }
 
-async function checkFirestoreAdminDoc(uid: string, email: string, idToken: string): Promise<boolean> {
-  if (!uid || !idToken || !env.firebase.projectId) return false;
+async function checkD1AdminRecord(uid: string, email: string): Promise<boolean> {
+  if (!uid) return false;
   const cacheKey = `${uid}:${email}`;
   const cached = adminDocCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
@@ -45,12 +45,7 @@ async function checkFirestoreAdminDoc(uid: string, email: string, idToken: strin
   }
 
   try {
-    const doc = await getFirestoreDocWithToken<{ uid?: string; email?: string }>(`admins/${uid}`, idToken);
-    const exists = Boolean(
-      doc &&
-        doc.uid === uid &&
-        (!doc.email || doc.email.toLowerCase() === email.toLowerCase()),
-    );
+    const exists = await usersRepo.isAdminUid(uid, email);
     adminDocCache.set(cacheKey, { exists, expiresAt: Date.now() + 60_000 });
     return exists;
   } catch {
@@ -62,22 +57,34 @@ export async function resolveServerRole(
   uid: string,
   email: string,
   emailVerified: boolean,
-  idToken?: string,
 ): Promise<{
   role: 'customer' | 'admin';
   inEnvAllowlist: boolean;
-  inFirestoreAdmins: boolean;
+  inD1Admins: boolean;
 }> {
   const cleanEmail = email.toLowerCase();
   const inEnvAllowlist = emailVerified && env.adminEmails.has(cleanEmail);
-  const inFirestoreAdmins =
-    emailVerified && idToken ? await checkFirestoreAdminDoc(uid, cleanEmail, idToken) : false;
+  const inD1Admins = emailVerified ? await checkD1AdminRecord(uid, cleanEmail) : false;
 
   return {
-    role: inEnvAllowlist || inFirestoreAdmins ? 'admin' : 'customer',
+    role: inEnvAllowlist || inD1Admins ? 'admin' : 'customer',
     inEnvAllowlist,
-    inFirestoreAdmins,
+    inD1Admins,
   };
+}
+
+type TokenVerifier = (token: string) => Promise<{ uid: string; email?: string; email_verified?: boolean }>;
+let customTokenVerifier: TokenVerifier | null = null;
+
+export function setTokenVerifierForTesting(verifier: TokenVerifier | null): void {
+  if (process.env.NODE_ENV !== 'test') {
+    throw new Error('setTokenVerifierForTesting can only be used in test mode.');
+  }
+  customTokenVerifier = verifier;
+}
+
+export function clearAdminRoleCache(): void {
+  adminDocCache.clear();
 }
 
 export async function verifyBearerToken(
@@ -87,10 +94,13 @@ export async function verifyBearerToken(
   const token = headerValue.slice('Bearer '.length).trim();
   if (!token) return null;
 
-  const decoded = await getFirebaseAdminAuth().verifyIdToken(token);
+  const decoded =
+    process.env.NODE_ENV === 'test' && customTokenVerifier
+      ? await customTokenVerifier(token)
+      : await getFirebaseAdminAuth().verifyIdToken(token);
   const email = (decoded.email || '').toLowerCase();
   const emailVerified = Boolean(decoded.email_verified);
-  const resolved = await resolveServerRole(decoded.uid, email, emailVerified, token);
+  const resolved = await resolveServerRole(decoded.uid, email, emailVerified);
   return {
     token,
     user: {
@@ -99,7 +109,7 @@ export async function verifyBearerToken(
       emailVerified,
       role: resolved.role,
       inEnvAllowlist: resolved.inEnvAllowlist,
-      inFirestoreAdmins: resolved.inFirestoreAdmins,
+      inD1Admins: resolved.inD1Admins,
     },
   };
 }

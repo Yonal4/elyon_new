@@ -25,6 +25,7 @@ import type {
 
 export interface AuthService {
   login(req: LoginRequest): Promise<AuthSession>;
+  loginWithGoogle?(): Promise<AuthSession>;
   register(req: RegisterRequest): Promise<AuthSession>;
   logout(): Promise<void>;
   /** Restores a session from stored credentials; resolves null when signed out. */

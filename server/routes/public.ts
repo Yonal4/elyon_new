@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env';
+import { isD1RemoteConfigured } from '../db/d1';
+import { commerceRepo } from '../db/repositories/commerceRepo';
 import { strictLimiter } from '../middleware/security';
 import { getActivePaymentAdapter } from '../payments/registry';
 import { r2Storage } from '../services/r2Storage';
@@ -22,14 +24,15 @@ publicRouter.get('/health', (_req, res) => {
   const adapter = getActivePaymentAdapter();
   res.json({
     ok: true,
-    mode: 'firebase-starter-tier',
-    firebaseProjectId: env.firebase.projectId || null,
+    mode: 'cloudflare-d1-hybrid',
+    database: isD1RemoteConfigured() ? 'cloudflare_d1' : 'local_sqlite',
+    firebaseAuthProjectId: env.firebase.projectId || null,
     paymentProvider: adapter && adapter.isConfigured() ? adapter.name : 'unconfigured',
     mediaStorage: r2Storage.isConfigured() ? 'cloudflare_r2' : 'unconfigured',
   });
 });
 
-publicRouter.post('/contact', strictLimiter, (req, res) => {
+publicRouter.post('/contact', strictLimiter, async (req, res) => {
   const parsed = contactSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(422).json({
@@ -39,10 +42,11 @@ publicRouter.post('/contact', strictLimiter, (req, res) => {
     });
     return;
   }
+  await commerceRepo.saveContactMessage(parsed.data);
   res.status(204).end();
 });
 
-publicRouter.post('/newsletter', strictLimiter, (req, res) => {
+publicRouter.post('/newsletter', strictLimiter, async (req, res) => {
   const parsed = newsletterSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(422).json({
@@ -52,5 +56,6 @@ publicRouter.post('/newsletter', strictLimiter, (req, res) => {
     });
     return;
   }
+  await commerceRepo.subscribeNewsletter(parsed.data.email);
   res.status(204).end();
 });

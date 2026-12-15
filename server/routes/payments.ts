@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env';
+import { commerceRepo } from '../db/repositories/commerceRepo';
 import { requireAdmin, requireAuth } from '../middleware/auth';
 import { strictLimiter } from '../middleware/security';
 import { getActivePaymentAdapter, getPayHereAdapter } from '../payments/registry';
@@ -22,12 +23,12 @@ const addressSchema = z.object({
 });
 
 const createSessionSchema = z.object({
-  orderNumber: z.string().min(2).max(40),
-  amountMinor: z.number().int().positive().max(100_000_000),
+  orderNumber: z.string().min(2).max(40).optional(),
+  amountMinor: z.number().int().positive().max(100_000_000).optional(),
   currency: z.literal('USD').default('USD'),
-  customerEmail: z.string().email().max(254),
+  customerEmail: z.string().email().max(254).optional(),
   customerName: z.string().min(1).max(160).optional(),
-  shippingAddress: addressSchema,
+  shippingAddress: addressSchema.optional(),
   idempotencyKey: z.string().min(4).max(128).optional(),
 });
 
@@ -60,8 +61,23 @@ paymentsRouter.post('/orders/:id/payment-session', strictLimiter, requireAuth, a
     return;
   }
 
-  const existingLedger = paymentStore.get(orderId);
-  if (existingLedger && (existingLedger.paymentStatus === 'paid' || existingLedger.paymentStatus === 'refunded')) {
+  const order = await commerceRepo.getOrderById(orderId);
+  if (!order) {
+    res.status(404).json({ code: 'not_found', message: 'Order not found.' });
+    return;
+  }
+
+  if (order.customerId && order.customerId !== req.authUser!.uid && req.authUser!.role !== 'admin') {
+    res.status(403).json({ code: 'forbidden', message: 'You are not authorized to pay for this order.' });
+    return;
+  }
+
+  const existingLedger = await paymentStore.get(orderId);
+  if (
+    order.paymentStatus === 'paid' ||
+    order.paymentStatus === 'refunded' ||
+    (existingLedger && (existingLedger.paymentStatus === 'paid' || existingLedger.paymentStatus === 'refunded'))
+  ) {
     res.status(409).json({
       code: 'already_paid',
       message: 'Payment has already been completed for this order.',
@@ -83,7 +99,7 @@ paymentsRouter.post('/orders/:id/payment-session', strictLimiter, requireAuth, a
     return;
   }
 
-  const parsed = createSessionSchema.safeParse(req.body);
+  const parsed = createSessionSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(422).json({
       code: 'validation_error',
@@ -93,12 +109,18 @@ paymentsRouter.post('/orders/:id/payment-session', strictLimiter, requireAuth, a
     return;
   }
 
+  // Always use authoritative server order values from D1 rather than trusting client-submitted totals
+  const authoritativeAmount = order.total.amount;
+  const authoritativeNumber = order.number;
+  const authoritativeEmail = order.email;
+  const authoritativeShipping = order.shippingAddress;
+
   const idempotencyKey =
     (req.headers['idempotency-key'] as string | undefined) ||
     parsed.data.idempotencyKey ||
-    crypto.createHash('sha256').update(`${orderId}:${req.authUser!.uid}:${parsed.data.amountMinor}`).digest('hex');
+    crypto.createHash('sha256').update(`${orderId}:${req.authUser!.uid}:${authoritativeAmount}`).digest('hex');
 
-  const cached = paymentStore.getByIdempotency(orderId, idempotencyKey);
+  const cached = await paymentStore.getByIdempotency(orderId, idempotencyKey);
   if (cached) {
     res.json(cached);
     return;
@@ -107,26 +129,26 @@ paymentsRouter.post('/orders/:id/payment-session', strictLimiter, requireAuth, a
   const baseUrl = getBaseUrl(req);
   const session = await adapter.createCheckoutSession({
     orderId,
-    orderNumber: parsed.data.orderNumber,
-    ownerUid: req.authUser!.uid,
-    amountMinor: parsed.data.amountMinor,
-    currency: parsed.data.currency,
-    customerEmail: parsed.data.customerEmail,
+    orderNumber: authoritativeNumber,
+    ownerUid: order.customerId || req.authUser!.uid,
+    amountMinor: authoritativeAmount,
+    currency: 'USD',
+    customerEmail: authoritativeEmail,
     customerName:
       parsed.data.customerName ||
-      `${parsed.data.shippingAddress.firstName} ${parsed.data.shippingAddress.lastName}`.trim(),
-    shippingAddress: parsed.data.shippingAddress,
+      `${authoritativeShipping.firstName} ${authoritativeShipping.lastName}`.trim(),
+    shippingAddress: authoritativeShipping,
     returnUrl: `${baseUrl}/checkout/status/${encodeURIComponent(orderId)}`,
     cancelUrl: `${baseUrl}/checkout/status/${encodeURIComponent(orderId)}`,
     notifyUrl: `${baseUrl}/api/v1/webhooks/payments`,
     idempotencyKey,
   });
 
-  paymentStore.upsertInitiation({
+  await paymentStore.upsertInitiation({
     orderId,
-    ownerUid: req.authUser!.uid,
-    amountMinor: parsed.data.amountMinor,
-    currency: parsed.data.currency,
+    ownerUid: order.customerId || req.authUser!.uid,
+    amountMinor: authoritativeAmount,
+    currency: 'USD',
     session,
     idempotencyKey,
   });
@@ -134,36 +156,41 @@ paymentsRouter.post('/orders/:id/payment-session', strictLimiter, requireAuth, a
   res.json(session);
 });
 
-paymentsRouter.get('/orders/:id/payment-status', requireAuth, (req, res) => {
+paymentsRouter.get('/orders/:id/payment-status', requireAuth, async (req, res) => {
   const orderId = String(req.params.id || '').trim();
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(orderId)) {
     res.status(400).json({ code: 'invalid_order_id', message: 'Invalid order identifier.' });
     return;
   }
 
-  const entry = paymentStore.get(orderId);
-  if (!entry) {
-    res.json({ id: orderId, paymentStatus: 'unpaid', status: 'pending' });
-    return;
-  }
+  const [order, entry] = await Promise.all([
+    commerceRepo.getOrderById(orderId),
+    paymentStore.get(orderId),
+  ]);
 
-  if (entry.ownerUid && entry.ownerUid !== req.authUser!.uid && req.authUser!.role !== 'admin') {
+  const ownerUid = order?.customerId ?? entry?.ownerUid;
+  if (ownerUid && ownerUid !== req.authUser!.uid && req.authUser!.role !== 'admin') {
     res.status(403).json({ code: 'forbidden', message: 'Access denied.' });
     return;
   }
 
+  if (!order && !entry) {
+    res.status(404).json({ code: 'not_found', message: 'Order not found.' });
+    return;
+  }
+
   res.json({
-    id: entry.orderId,
-    paymentStatus: entry.paymentStatus,
-    status: entry.orderStatus,
-    provider: entry.provider,
-    transactionId: entry.transactionId,
+    id: orderId,
+    paymentStatus: entry?.paymentStatus ?? order?.paymentStatus ?? 'unpaid',
+    status: entry?.orderStatus ?? order?.status ?? 'pending',
+    ...(entry?.provider ? { provider: entry.provider } : {}),
+    ...(entry?.transactionId ? { transactionId: entry.transactionId } : {}),
   });
 });
 
-paymentsRouter.get('/payments/payhere/redirect/:orderId', (req, res) => {
+paymentsRouter.get('/payments/payhere/redirect/:orderId', async (req, res) => {
   const orderId = String(req.params.orderId || '').trim();
-  const session = paymentStore.getCachedSession(orderId);
+  const session = await paymentStore.getCachedSession(orderId);
   if (!session || session.provider !== 'payhere' || !session.formFields) {
     res.status(404).send('Payment session not found or expired.');
     return;
@@ -197,12 +224,18 @@ paymentsRouter.post('/webhooks/payments', async (req, res) => {
     const rawBody = req.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}), 'utf8');
     const event = await adapter.verifyWebhook(rawBody, req.headers, req.body);
 
-    if (paymentStore.hasProcessedWebhook(event.eventId)) {
+    if (await paymentStore.hasProcessedWebhook(event.eventId)) {
       res.json({ ok: true, deduplicated: true });
       return;
     }
 
-    paymentStore.applyWebhookEvent(event);
+    await paymentStore.applyWebhookEvent(event);
+    await commerceRepo.finalizeOrderPaymentFromWebhook({
+      orderId: event.orderId,
+      paymentStatus: event.paymentStatus,
+      orderStatus: event.orderStatus,
+    });
+
     res.json({ ok: true, orderId: event.orderId, paymentStatus: event.paymentStatus });
   } catch (err) {
     res.status(400).json({
@@ -220,8 +253,12 @@ paymentsRouter.post('/admin/orders/:id/refund', requireAuth, requireAdmin, async
     return;
   }
 
-  const entry = paymentStore.get(orderId);
-  if (!entry || entry.paymentStatus !== 'paid') {
+  const [order, entry] = await Promise.all([
+    commerceRepo.getOrderById(orderId),
+    paymentStore.get(orderId),
+  ]);
+  const isPaid = entry?.paymentStatus === 'paid' || order?.paymentStatus === 'paid';
+  if (!isPaid) {
     res.status(409).json({ code: 'not_refundable', message: 'Only verified paid orders can be refunded.' });
     return;
   }
@@ -235,12 +272,15 @@ paymentsRouter.post('/admin/orders/:id/refund', requireAuth, requireAdmin, async
   try {
     const refund = await adapter.createRefund({
       orderId,
-      transactionId: entry.transactionId,
+      transactionId: entry?.transactionId,
       amountMinor: parsed.data.amountMinor,
       currency: 'USD',
       reason: parsed.data.reason,
     });
-    paymentStore.markRefunded(orderId, refund.refundId);
+    await paymentStore.markRefunded(orderId, refund.refundId);
+    if (order) {
+      await commerceRepo.updateOrderStatus(orderId, 'refunded');
+    }
     res.json(refund);
   } catch (err) {
     res.status(502).json({
